@@ -1,122 +1,78 @@
-/*
-请注意，你的代码不能出现任何 int/short/char/float/double/auto 等局部变量/函数传参，我们仅允许使用 reg 定义的寄存器变量。
-其中 reg 等价于一个 int。
-
-你不能自己申请额外的内存，即不能使用 new/malloc，作为补偿我们传入了一段 buffer，大小为 BUFFER_SIZE = 64，你可以视情况使用。
-
-我们的数组按照 A, B, C, buffer 的顺序在内存上连续紧密排列，且 &A = 0x30000000（这是模拟的设定，不是 A 的真实地址）
-
-如果你需要以更自由的方式访问内存，你可以以相对 A 的方式访问，比如 A[100]，用 *(0x30000000) 是无法访问到的。
-
-如果你有定义常量的需求（更严谨的说法是，你想定义的是汇编层面的立即数，不应该占用寄存器），请参考下面这种方式使用宏定义来完成。
-*/
-
 #include "cachelab.h"
 
-#define m case0_m
-#define n case0_n
-#define p case0_p
+#define BLOCK 4
 
-// 我们用这个 2*2*2 的矩阵乘法来演示寄存器是怎么被分配的
 void gemm_case0(ptr_reg A, ptr_reg B, ptr_reg C, ptr_reg buffer)
-{ // allocate 0 1 2 3
-  for (reg i = 0; i < m; ++i)
-  { // allocate 4
-    for (reg j = 0; j < p; ++j)
-    {               // allocate 5
-      reg tmpc = 0; // allocate 6
-      for (reg k = 0; k < n; ++k)
-      {                          // allocate 7
-        reg tmpa = A[i * n + k]; // allocate 8
-        reg tmpb = B[k * p + j]; // allocate 9
-        tmpc += tmpa * tmpb;
-      } // free 9 8
-      // free 7
-      C[i * p + j] = tmpc;
-    } // free 6
-    // free 5
+{
+  reg c00 = 0, c01 = 0, c10 = 0, c11 = 0;
+  for (reg k = 0; k < 2; ++k) {
+    reg a0 = A[k], a1 = A[2 + k];
+    reg b0 = B[k * 2], b1 = B[k * 2 + 1];
+    c00 += a0 * b0; c01 += a0 * b1;
+    c10 += a1 * b0; c11 += a1 * b1;
   }
-  // free 4
-} // free 3 2 1 0
+  C[0] = c00; C[1] = c01; C[2] = c10; C[3] = c11;
+}
 
-#undef m
-#undef n
-#undef p
+#define GEMM_BLOCK4(A, B, C, STRIDE_A, STRIDE_B, STRIDE_C, KMAX) \
+  do { \
+    reg c00=0,c01=0,c02=0,c03=0,c10=0,c11=0,c12=0,c13=0; \
+    reg c20=0,c21=0,c22=0,c23=0,c30=0,c31=0,c32=0,c33=0; \
+    for (reg k=0;k<(KMAX);++k) { \
+      reg a0=(A)[0*(STRIDE_A)+k], a1=(A)[1*(STRIDE_A)+k]; \
+      reg a2=(A)[2*(STRIDE_A)+k], a3=(A)[3*(STRIDE_A)+k]; \
+      reg b0=(B)[k*(STRIDE_B)+0], b1=(B)[k*(STRIDE_B)+1]; \
+      reg b2=(B)[k*(STRIDE_B)+2], b3=(B)[k*(STRIDE_B)+3]; \
+      c00+=a0*b0;c01+=a0*b1;c02+=a0*b2;c03+=a0*b3; \
+      c10+=a1*b0;c11+=a1*b1;c12+=a1*b2;c13+=a1*b3; \
+      c20+=a2*b0;c21+=a2*b1;c22+=a2*b2;c23+=a2*b3; \
+      c30+=a3*b0;c31+=a3*b1;c32+=a3*b2;c33+=a3*b3; \
+    } \
+    (C)[0*(STRIDE_C)+0]=c00;(C)[0*(STRIDE_C)+1]=c01;(C)[0*(STRIDE_C)+2]=c02;(C)[0*(STRIDE_C)+3]=c03; \
+    (C)[1*(STRIDE_C)+0]=c10;(C)[1*(STRIDE_C)+1]=c11;(C)[1*(STRIDE_C)+2]=c12;(C)[1*(STRIDE_C)+3]=c13; \
+    (C)[2*(STRIDE_C)+0]=c20;(C)[2*(STRIDE_C)+1]=c21;(C)[2*(STRIDE_C)+2]=c22;(C)[2*(STRIDE_C)+3]=c23; \
+    (C)[3*(STRIDE_C)+0]=c30;(C)[3*(STRIDE_C)+1]=c31;(C)[3*(STRIDE_C)+2]=c32;(C)[3*(STRIDE_C)+3]=c33; \
+  } while (0)
 
-#define m case1_m
-#define n case1_n
-#define p case1_p
+#define GEMM_BLOCK3(A, B, C, STRIDE_A, STRIDE_B, STRIDE_C, KMAX) \
+  do { \
+    reg c00=0,c01=0,c02=0,c10=0,c11=0,c12=0,c20=0,c21=0,c22=0; \
+    for (reg k=0;k<(KMAX);++k) { \
+      reg a0=(A)[k], a1=(A)[1*(STRIDE_A)+k], a2=(A)[2*(STRIDE_A)+k]; \
+      reg b0=(B)[k*(STRIDE_B)], b1=(B)[k*(STRIDE_B)+1], b2=(B)[k*(STRIDE_B)+2]; \
+      c00+=a0*b0;c01+=a0*b1;c02+=a0*b2; \
+      c10+=a1*b0;c11+=a1*b1;c12+=a1*b2; \
+      c20+=a2*b0;c21+=a2*b1;c22+=a2*b2; \
+    } \
+    (C)[0]=c00;(C)[1]=c01;(C)[2]=c02; \
+    (C)[1*(STRIDE_C)]=c10;(C)[1*(STRIDE_C)+1]=c11;(C)[1*(STRIDE_C)+2]=c12; \
+    (C)[2*(STRIDE_C)]=c20;(C)[2*(STRIDE_C)+1]=c21;(C)[2*(STRIDE_C)+2]=c22; \
+  } while (0)
 
 void gemm_case1(ptr_reg A, ptr_reg B, ptr_reg C, ptr_reg buffer)
 {
-  for (reg i = 0; i < m; ++i)
-  {
-    for (reg j = 0; j < p; ++j)
-    {
-      reg tmpc = 0;
-      for (reg k = 0; k < n; ++k)
-      {
-        reg tmpa = A[i * n + k];
-        reg tmpb = B[k * p + j];
-        tmpc += tmpa * tmpb;
-      }
-      C[i * p + j] = tmpc;
-    }
-  }
+  for (reg i=0;i<16;i+=BLOCK) for (reg j=0;j<16;j+=BLOCK)
+    GEMM_BLOCK4(A+i*16, B+j, C+i*16+j, 16, 16, 16, 16);
 }
-
-#undef m
-#undef n
-#undef p
-
-#define m case2_m
-#define n case2_n
-#define p case2_p
 
 void gemm_case2(ptr_reg A, ptr_reg B, ptr_reg C, ptr_reg buffer)
 {
-  for (reg i = 0; i < m; ++i)
-  {
-    for (reg j = 0; j < p; ++j)
-    {
-      reg tmpc = 0;
-      for (reg k = 0; k < n; ++k)
-      {
-        reg tmpa = A[i * n + k];
-        reg tmpb = B[k * p + j];
-        tmpc += tmpa * tmpb;
-      }
-      C[i * p + j] = tmpc;
-    }
-  }
+  for (reg i=0;i<32;i+=BLOCK) for (reg j=0;j<32;j+=BLOCK)
+    GEMM_BLOCK4(A+i*32, B+j, C+i*32+j, 32, 32, 32, 32);
 }
-
-#undef m
-#undef n
-#undef p
-
-#define m case3_m
-#define n case3_n
-#define p case3_p
 
 void gemm_case3(ptr_reg A, ptr_reg B, ptr_reg C, ptr_reg buffer)
 {
-  for (reg i = 0; i < m; ++i)
-  {
-    for (reg j = 0; j < p; ++j)
-    {
-      reg tmpc = 0;
-      for (reg k = 0; k < n; ++k)
-      {
-        reg tmpa = A[i * n + k];
-        reg tmpb = B[k * p + j];
-        tmpc += tmpa * tmpb;
-      }
-      C[i * p + j] = tmpc;
-    }
-  }
+  for (reg i=0;i<24;i+=BLOCK) for (reg j=0;j<24;j+=BLOCK)
+    GEMM_BLOCK4(A+i*41, B+j, C+i*27+j, 41, 27, 27, 41);
+
+  for (reg i=0;i<24;i+=3)
+    GEMM_BLOCK3(A+i*41, B+24, C+i*27+24, 41, 27, 27, 41);
+  for (reg j=0;j<24;j+=3)
+    GEMM_BLOCK3(A+24*41, B+j, C+24*27+j, 41, 27, 27, 41);
+  GEMM_BLOCK3(A+24*41, B+24, C+24*27+24, 41, 27, 27, 41);
 }
 
-#undef m
-#undef n
-#undef p
+#undef GEMM_BLOCK4
+#undef GEMM_BLOCK3
+#undef BLOCK
